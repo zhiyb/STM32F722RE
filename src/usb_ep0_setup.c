@@ -52,6 +52,14 @@ static inline const void *usb_ep0_setup_standard_req(usb_if_t usb_if, setup_t *s
         return desc;
     }
 
+    case USB_SETUP_REQ_GET_CONFIGURATION: {
+        // setup->bmRequestType == 0x80
+        // DATA IN - configuration is not tracked, just report 0
+        ret_buf.get_status = 0;
+        setup->wLength = MIN(setup->wLength, 1);
+        return &ret_buf;
+    }
+
     case USB_SETUP_REQ_SET_CONFIGURATION:
         // setup->bmRequestType == 0x00
         // No multi-configuration support needed yet
