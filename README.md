@@ -82,6 +82,12 @@ Both instances share the VID:PID 0483:5750. The serial number is the STM32
 fw and the bootloader alike, so `dfu-util` can pick a specific instance with
 `-S <serial>` or `-p <usb-path>`.
 
+The CMSIS-DAP bulk endpoints declare the max packet size required per
+instance: 64 bytes on FS, 512 on HS. The configuration descriptor is
+static and shared, so `usb_desc_get()` patches a per-request copy for the
+HS instance (walking the descriptor chain and rewriting bulk
+`wMaxPacketSize`).
+
 A DETACH or a reset into the bootloader affects the whole MCU: both
 instances drop at once and re-enumerate together (as DFU *mode* devices on
 both FS and HS while the bootloader runs).
@@ -163,10 +169,3 @@ Notes:
 - `dfu-util` as a non-root user needs a udev rule for 0483:5750, e.g.
   `/etc/udev/rules.d/60-stm32fw.rules`:
   `ACTION=="add", SUBSYSTEM=="usb", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="5750", MODE="660", GROUP="plugdev", TAG+="uaccess"`
-
-## Known issues
-
-- The CMSIS-DAP bulk endpoints declare a 64-byte max packet size on the HS
-  instance as well, where USB requires 512 for bulk endpoints (the kernel
-  logs `invalid maxpacket 64` during HS enumeration). Control transfers,
-  including DFU, are unaffected.

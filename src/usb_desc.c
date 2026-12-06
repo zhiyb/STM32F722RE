@@ -3,6 +3,7 @@
 #include "macros.h"
 #include "usb.h"
 #include "usb_dfu.h"
+#include <string.h>
 // #include "usb_desc_hid.h"
 // #include "usb_desc_cdc.h"
 
@@ -523,9 +524,31 @@ const uint8_t *usb_desc_get(usb_if_t usb_if, uint8_t *desc_buf, uint8_t type, ui
     case DESC_TYPE_DEVICE:
         *len = sizeof(desc_device);
         return (const uint8_t *)&desc_device;
-    case DESC_TYPE_CONFIGURATION:
+    case DESC_TYPE_CONFIGURATION: {
         *len = sizeof(desc_configuration);
+        if (usb_if == UsbIfHs) {
+            // High-speed bulk endpoints must declare a 512-byte max packet size.
+            // The descriptor is static and shared between the FS and HS instances,
+            // so patch a copy in the request buffer instead.
+            memcpy(desc_buf, &desc_configuration, *len);
+            // Walk the descriptor chain and fix bulk endpoint max packet sizes
+            uint16_t ofs = 0;
+            while (ofs < *len) {
+                uint8_t bLength = desc_buf[ofs];
+                if (bLength == 0 || ofs + bLength > *len)
+                    break;
+                if (desc_buf[ofs + 1] == DESC_TYPE_ENDPOINT &&
+                    (desc_buf[ofs + 3] & 0b11) == 0b10 /* Bulk */) {
+                    // wMaxPacketSize = 512, little-endian
+                    desc_buf[ofs + 4] = 0x00;
+                    desc_buf[ofs + 5] = 0x02;
+                }
+                ofs += bLength;
+            }
+            return desc_buf;
+        }
         return (const uint8_t *)&desc_configuration;
+    }
     case DESC_TYPE_DEVICE_QUALIFIER:
 #ifndef BOOTLOADER
         if (usb_if == UsbIfHs) {
