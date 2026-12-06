@@ -5,7 +5,7 @@
 void panic_init()
 {
     // Enable Usage Fault, Bus Fault, Memory Management Fault
-    // Runtime errors are traped by undefined instructions
+    // Runtime errors are trapped by undefined instructions
     SCB->SHCSR |= SCB_SHCSR_USGFAULTENA_Msk | SCB_SHCSR_BUSFAULTENA_Msk | SCB_SHCSR_MEMFAULTENA_Msk;
 }
 
