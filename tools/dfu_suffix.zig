@@ -67,12 +67,13 @@ fn crc_accum(crc_init: u32, data: []const u8) u32 {
     return crc;
 }
 
-pub fn main() !void {
+pub fn main(init: std.process.Init) !void {
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
 
     const alloc = arena.allocator();
-    const args = try std.process.argsAlloc(alloc);
+    const io = init.io;
+    const args = try std.process.Args.toSlice(init.minimal.args, alloc);
 
     // Parse args
     const Operation = enum { AddSuffix };
@@ -126,21 +127,22 @@ pub fn main() !void {
     if (output_path == null)
         fatal("Output file not specified", .{});
 
-    var input_file = std.fs.cwd().openFile(input_path.?, .{ .mode = .read_only }) catch |err|
+    const cwd = std.Io.Dir.cwd();
+    var input_file = cwd.openFile(io, input_path.?, .{ .mode = .read_only }) catch |err|
         fatal("unable to open '{s}': {s}", .{ input_path.?, @errorName(err) });
-    defer input_file.close();
+    defer input_file.close(io);
 
-    var output_file = std.fs.cwd().createFile(output_path.?, .{}) catch |err|
+    var output_file = cwd.createFile(io, output_path.?, .{}) catch |err|
         fatal("unable to open '{s}': {s}", .{ output_path.?, @errorName(err) });
-    defer output_file.close();
+    defer output_file.close(io);
 
     var input_buffer: [4096]u8 = undefined;
-    var input_reader = input_file.reader(&input_buffer);
-    const input_stat = try input_file.stat();
-    const input_data = try input_reader.interface.readAlloc(alloc, input_stat.size);
+    var input_reader = std.Io.File.Reader.init(input_file, io, &input_buffer);
+    const input_stat = try input_file.stat(io);
+    const input_data = try input_reader.interface.readAllocAll(alloc, @intCast(input_stat.size));
 
     var output_buffer: [4096]u8 = undefined;
-    var output_writer = output_file.writer(&output_buffer);
+    var output_writer = std.Io.File.Writer.init(output_file, io, &output_buffer);
 
     var sfx: DfuSuffix = .{ .s = .{
         .idVendor = idVendor,
@@ -155,7 +157,7 @@ pub fn main() !void {
     _ = try output_writer.interface.write(input_data);
     _ = try output_writer.interface.write(&sfx.u8);
     try output_writer.interface.flush();
-    return std.process.cleanExit();
+    return std.process.cleanExit(io);
 }
 
 fn fatal(comptime format: []const u8, args: anytype) noreturn {

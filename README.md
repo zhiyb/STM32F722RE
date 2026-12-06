@@ -1,4 +1,4 @@
 # STM32F722RE
 STM32F722RE experimentation project
 
-Zig version: 0.15.2
+Zig version: 0.17.1

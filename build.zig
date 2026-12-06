@@ -119,7 +119,7 @@ pub fn build(b: *std.Build) void {
     });
 
     // C source files
-    fw_elf.addCSourceFiles(.{
+    fw_elf.root_module.addCSourceFiles(.{
         .files = &(target_c_sources ++ .{
             "src/irq.c",
             "src/main.c",
@@ -150,7 +150,7 @@ pub fn build(b: *std.Build) void {
         }),
     });
 
-    fw_elf.addIncludePath(b.path("cmsis-dap/inc"));
+    fw_elf.root_module.addIncludePath(b.path("cmsis-dap/inc"));
     fw_elf.setLinkerScript(b.path("STM32F722RE_FW_ITCM.ld"));
 
     // USB bootloader
@@ -162,7 +162,7 @@ pub fn build(b: *std.Build) void {
         }),
     });
 
-    bl_usb_elf.addCSourceFiles(.{
+    bl_usb_elf.root_module.addCSourceFiles(.{
         .files = &(target_c_sources ++ .{
             "src/irq.c",
             "src/boot_usb.c",
@@ -197,7 +197,7 @@ pub fn build(b: *std.Build) void {
         }),
     });
 
-    bl_flash_elf.addCSourceFiles(.{
+    bl_flash_elf.root_module.addCSourceFiles(.{
         .files = &.{
             "src/irq.c",
             "src/boot_flash.c",
@@ -219,7 +219,7 @@ pub fn build(b: *std.Build) void {
             "hal",
             "inc",
         }) |inc| {
-            elf.addIncludePath(b.path(inc));
+            elf.root_module.addIncludePath(b.path(inc));
         }
 
         elf.entry = .{ .symbol_name = "Reset_Handler" };
@@ -252,14 +252,14 @@ pub fn build(b: *std.Build) void {
     }
 
     // Convert USB bootloader binary to header file for flash bootloader to use
-    const bl_usb_bin = bl_usb_elf.addObjCopy(.{ .format = .bin });
+    const bl_usb_bin = bl_usb_elf.addObjCopy(.{ .format = .binary });
     const bl_usb_h_tool = b.addRunArtifact(build_tool(b, "bin_to_h"));
     bl_usb_h_tool.addFileArg(bl_usb_bin.getOutput());
     const bl_usb_h = bl_usb_h_tool.addOutputFileArg("bl_usb.h");
     bl_flash_elf.root_module.addIncludePath(bl_usb_h.dirname());
 
     // Output: Bootloader firmware BIN file
-    const bl_flash_bin = bl_flash_elf.addObjCopy(.{ .format = .bin });
+    const bl_flash_bin = bl_flash_elf.addObjCopy(.{ .format = .binary });
     const bl_flash_bin_install = b.addInstallFile(bl_flash_bin.getOutput(), b.fmt("{s}.bin", .{bl_flash_elf.out_filename}));
     b.getInstallStep().dependOn(&bl_flash_bin_install.step);
 
@@ -269,7 +269,7 @@ pub fn build(b: *std.Build) void {
     b.getInstallStep().dependOn(&bl_flash_hex_install.step);
 
     // Output: Application firmware UF2 file
-    const fw_bin = fw_elf.addObjCopy(.{ .format = .bin });
+    const fw_bin = fw_elf.addObjCopy(.{ .format = .binary });
     const fw_uf2_tool = b.addRunArtifact(build_tool(b, "bin_to_uf2"));
     fw_uf2_tool.addArgs(&.{
         // Firmware load address
