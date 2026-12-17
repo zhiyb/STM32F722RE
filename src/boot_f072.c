@@ -4,7 +4,8 @@
 // before a software reset, when touch pad TP5 (PB1) is held at reset, or when
 // there is no valid application; otherwise the application at 0x08002000
 // runs. In DFU mode the device enumerates as a control-only DFU interface and
-// resets into the new image once a download has manifested.
+// resets into the new image once a download has manifested. While in DFU
+// mode, LED D10 is lit red and every other LED is off.
 //
 // Clocks: HSI48 @ 48 MHz (no crystal on this board), CRS auto-trim from the
 // USB SOF stream keeps it in tolerance for full-speed USB.
@@ -113,6 +114,17 @@ static bool tp5_touched(void)
     return ok && tp5 < tp4;
 }
 
+// DFU mode indication: D10 red. D10 is an RGB LED of the charlieplexed
+// group on PB3..PB6 (common anode PB4, red cathode PB5 through 330R); the
+// other LED pins stay at their reset state (input, Hi-Z), so nothing else
+// lights.
+static void led_dfu_on(void)
+{
+    RCC->AHBENR |= RCC_AHBENR_IOPBEN;
+    GPIOB->BSRR = (1u << 4) | (1u << (5 + 16)); // PB4 high, PB5 low
+    GPIOB->MODER = (GPIOB->MODER & ~((3u << 8) | (3u << 10))) | (1u << 8) | (1u << 10);
+}
+
 static bool app_valid(void)
 {
     uint32_t sp = *(volatile uint32_t *)APP_BASE;
@@ -129,6 +141,9 @@ __attribute__((noreturn)) static void jump_to_app(void)
     uint32_t rv = *(volatile uint32_t *)(APP_BASE + 4u) | 1u;
 
     SysTick->CTRL = 0; // stop the tick; no interrupts are enabled anyway
+    // GPIOB (DFU LED) back to its reset state for the application
+    RCC->AHBRSTR |= RCC_AHBRSTR_IOPBRST;
+    RCC->AHBRSTR &= ~RCC_AHBRSTR_IOPBRST;
     SCB->VTOR = APP_BASE;
     __asm volatile ("msr msp, %0" :: "r"(sp));
     ((void (*)(void))rv)();
@@ -160,6 +175,7 @@ void main(void)
     if (!enter_dfu && app_valid())
         jump_to_app();
 
+    led_dfu_on();
     flash_init();
     usb_init(UsbIfFs);
     usb_connect(UsbIfFs, true);
