@@ -19,6 +19,8 @@ typedef enum {
     DESC_TYPE_OTG                       = 9,
     DESC_TYPE_DEBUG                     = 10,
     DESC_TYPE_INTERFACE_ASSOCIATION     = 11,
+    DESC_TYPE_BOS                       = 15,
+    DESC_TYPE_DEVICE_CAPABILITY         = 16,
     DESC_TYPE_DFU_FUNCTIONAL            = 0x21,
 } bDescriptorType_t;
 
@@ -158,12 +160,18 @@ static const uint8_t *desc_string(uint32_t usb_if, uint8_t *desc_buf, uint8_t in
         break;
     }
     case String_iManufacturer: {
+#if defined(BOOTLOADER) && defined(STM32F072xx)
+        static const uint8_t str[] = "dprobe";
+#else
         static const uint8_t str[] = "STMicroelectronics";
+#endif
         desc_string_copy(desc, str, sizeof(str) - 1);
         break;
     }
     case String_iProduct: {
-#if USB_INTERFACE_CMSIS_DAP
+#if defined(BOOTLOADER) && defined(STM32F072xx)
+        static const uint8_t str[] = "dprobe DFU bootloader";
+#elif USB_INTERFACE_CMSIS_DAP
         static const uint8_t str[] = "STM32F722RE CMSIS-DAP";
 #else
         static const uint8_t str[] = "STM32F722RE";
@@ -208,7 +216,11 @@ static const uint8_t *desc_string(uint32_t usb_if, uint8_t *desc_buf, uint8_t in
 #endif
 #if USB_INTERFACE_DFU_MODE
     case String_DFU_Mode: {
+#ifdef STM32F072xx
+        static const uint8_t str[] = "DFU";
+#else
         static const uint8_t str[] = "(String_DFU_Mode)";
+#endif
         desc_string_copy(desc, str, sizeof(str) - 1);
         break;
     }
@@ -228,7 +240,12 @@ static const uint8_t *desc_string(uint32_t usb_if, uint8_t *desc_buf, uint8_t in
 static const desc_device_t desc_device ALIGNED(4) = {
     .bLength = sizeof(desc_device_t),
     .bDescriptorType = DESC_TYPE_DEVICE,
+#ifdef STM32F072xx
+    // >= 0x0201: Windows reads the BOS and the MS OS 2.0 descriptors below
+    .bcdUSB = 0x0210,
+#else
     .bcdUSB = 0x0100,
+#endif
     .bDeviceClass = 0x00,       // See interface
     .bDeviceSubClass = 0x00,    // See interface
     .bDeviceProtocol = 0x00,    // See interface
@@ -518,6 +535,57 @@ static const struct PACKED {
 };
 #endif  // BOOTLOADER
 
+#if defined(BOOTLOADER) && defined(STM32F072xx)
+// Windows: the MS OS 2.0 descriptors make it bind WinUSB to the DFU-mode
+// interface automatically (no INF), so dfu-util and similar tools work
+// without a driver install. Same scheme as the application (fw/src/usb.zig).
+#define MSOS20_VENDOR_CODE  0x41
+#define MSOS20_SET_LEN      162
+
+// BOS: header + MS OS 2.0 platform capability + USB 2.0 extension (no LPM)
+static const uint8_t desc_bos[] ALIGNED(4) = {
+    5, DESC_TYPE_BOS, 40, 0, 2,
+    28, DESC_TYPE_DEVICE_CAPABILITY, 0x05, 0,
+    // MS OS 2.0 platform capability UUID {D8DD60DF-4589-4CC7-9CD2-659D9E648A9F}
+    0xdf, 0x60, 0xdd, 0xd8, 0x89, 0x45, 0xc7, 0x4c,
+    0x9c, 0xd2, 0x65, 0x9d, 0x9e, 0x64, 0x8a, 0x9f,
+    0x00, 0x00, 0x03, 0x06,         // dwWindowsVersion: Windows 8.1
+    MSOS20_SET_LEN & 0xff, MSOS20_SET_LEN >> 8,
+    MSOS20_VENDOR_CODE, 0,          // bMS_VendorCode, bAltEnumCode
+    7, DESC_TYPE_DEVICE_CAPABILITY, 0x02, 0, 0, 0, 0,
+};
+
+// MS OS 2.0 descriptor set (single-interface device: no subsets): header,
+// compatible ID "WINUSB" (must be upper case, or Windows rejects the set and
+// fails enumeration), registry property DeviceInterfaceGUIDs (REG_MULTI_SZ)
+// = {de5e7bdc-7a1c-4c90-afc1-5defa44c2b71}.
+static const uint8_t desc_msos20[MSOS20_SET_LEN] ALIGNED(4) = {
+    0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0x06, 0xa2, 0x00, 0x14, 0x00,
+    0x03, 0x00, 0x57, 0x49, 0x4e, 0x55, 0x53, 0x42, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x84, 0x00, 0x04, 0x00, 0x07, 0x00,
+    0x2a, 0x00, 0x44, 0x00, 0x65, 0x00, 0x76, 0x00, 0x69, 0x00, 0x63, 0x00,
+    0x65, 0x00, 0x49, 0x00, 0x6e, 0x00, 0x74, 0x00, 0x65, 0x00, 0x72, 0x00,
+    0x66, 0x00, 0x61, 0x00, 0x63, 0x00, 0x65, 0x00, 0x47, 0x00, 0x55, 0x00,
+    0x49, 0x00, 0x44, 0x00, 0x73, 0x00, 0x00, 0x00, 0x50, 0x00, 0x7b, 0x00,
+    0x64, 0x00, 0x65, 0x00, 0x35, 0x00, 0x65, 0x00, 0x37, 0x00, 0x62, 0x00,
+    0x64, 0x00, 0x63, 0x00, 0x2d, 0x00, 0x37, 0x00, 0x61, 0x00, 0x31, 0x00,
+    0x63, 0x00, 0x2d, 0x00, 0x34, 0x00, 0x63, 0x00, 0x39, 0x00, 0x30, 0x00,
+    0x2d, 0x00, 0x61, 0x00, 0x66, 0x00, 0x63, 0x00, 0x31, 0x00, 0x2d, 0x00,
+    0x35, 0x00, 0x64, 0x00, 0x65, 0x00, 0x66, 0x00, 0x61, 0x00, 0x34, 0x00,
+    0x34, 0x00, 0x63, 0x00, 0x32, 0x00, 0x62, 0x00, 0x37, 0x00, 0x31, 0x00,
+    0x7d, 0x00, 0x00, 0x00, 0x00, 0x00,
+};
+
+const void *usb_desc_msos20(const setup_t *setup, uint16_t *len)
+{
+    if (setup->bmRequestType != 0xc0 || setup->bRequest != MSOS20_VENDOR_CODE ||
+        setup->wIndex != 7)
+        return 0;
+    *len = sizeof(desc_msos20);
+    return desc_msos20;
+}
+#endif
+
 const uint8_t *usb_desc_get(usb_if_t usb_if, uint8_t *desc_buf, uint8_t type, uint8_t index, uint16_t *len)
 {
     switch (type) {
@@ -560,6 +628,11 @@ const uint8_t *usb_desc_get(usb_if_t usb_if, uint8_t *desc_buf, uint8_t type, ui
         return 0;
     case DESC_TYPE_STRING:
         return desc_string(usb_if, desc_buf, index, len);
+#if defined(BOOTLOADER) && defined(STM32F072xx)
+    case DESC_TYPE_BOS:
+        *len = sizeof(desc_bos);
+        return desc_bos;
+#endif
     case DESC_TYPE_OTG:
     case DESC_TYPE_DEBUG:
     case DESC_TYPE_INTERFACE_ASSOCIATION:

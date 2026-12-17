@@ -86,3 +86,7 @@ void usb_ep0_setup(usb_if_t usb_if, bool buf_valid);
 void usb_ep0_out(usb_if_t usb_if);
 
 const uint8_t *usb_desc_get(usb_if_t usb_if, uint8_t *desc_buf, uint8_t type, uint8_t index, uint16_t *len);
+#if defined(BOOTLOADER) && defined(STM32F072xx)
+// MS OS 2.0 descriptor set for a matching vendor request, else 0
+const void *usb_desc_msos20(const setup_t *setup, uint16_t *len);
+#endif

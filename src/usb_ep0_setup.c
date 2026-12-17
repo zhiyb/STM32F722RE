@@ -129,6 +129,19 @@ void usb_ep0_setup(usb_if_t usb_if, bool buf_valid)
         }
         break;
 
+#if defined(BOOTLOADER) && defined(STM32F072xx)
+    case 0x40: {
+        // Vendor device request: MS OS 2.0 descriptor set retrieval
+        uint16_t len = 0;
+        const void *d = usb_desc_msos20(setup, &len);
+        if (d) {
+            setup->wLength = MIN(len, setup->wLength);
+            ret = d;
+        }
+        break;
+    }
+#endif
+
 //     case 0x20:
 //         // Host-to-device, class, device request
 //         // Special request type for bluetooth HCI Commands
