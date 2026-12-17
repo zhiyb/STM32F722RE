@@ -113,7 +113,7 @@ typedef struct {
 #define FLASH_CR_PER (1u << 1)
 #define FLASH_CR_MER (1u << 2)
 #define FLASH_CR_STRT (1u << 6)
-#define FLASH_CR_LOCK (1u << 31)
+#define FLASH_CR_LOCK (1u << 7) // RM0091 3.5.5 (bit 31 is the F7 position)
 // aliases so the shared unlock/lock code compiles for both families
 #define FLASH_CR_LOCK_Msk FLASH_CR_LOCK
 // SR
