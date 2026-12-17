@@ -59,4 +59,8 @@ typedef enum {
 void usb_dfu_usb_reset();
 #endif
 
+#ifdef STM32F072xx
+extern bool usb_dfu_completed;
+#endif
+
 const void *usb_dfu_setup(setup_t *setup, void *data, uint32_t len);

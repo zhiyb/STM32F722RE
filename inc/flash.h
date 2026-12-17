@@ -11,7 +11,11 @@ typedef enum {
     Uf2FamilyId_STM32F7 = 0x53b80f00,
 
     // Family ID of our firmware
+#ifdef STM32F072xx
+    Uf2FamilyId = 0x0483F072, // dprobe: vendor-id + part, both sides agree
+#else
     Uf2FamilyId = Uf2FamilyId_STM32F7,
+#endif
 } uf2_family_id_t;
 
 // Flash operation state

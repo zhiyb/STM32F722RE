@@ -1,4 +1,8 @@
+#ifdef STM32F072xx
+#include "stm32f072xx.h"
+#else
 #include "stm32f7xx.h"
+#endif
 #include "macros.h"
 #include "flash.h"
 #include "bootloader.h"
@@ -111,10 +115,27 @@ static void flash_memcpy(void *dst, const void *src, uint32_t len)
 
 void flash_init()
 {
+#ifdef STM32F072xx
+    // F0 flash is polled (flash_op_done()); no flash IRQ needed.
+#else
     uint32_t pg = NVIC_GetPriorityGrouping();
     NVIC_SetPriority(FLASH_IRQn, NVIC_EncodePriority(pg, NvicPriorityFlash, 0));
     NVIC_EnableIRQ(FLASH_IRQn);
+#endif
 }
+
+#ifdef STM32F072xx
+// F0 flash: synchronous operations, poll BSY. SR flags are rc_w1: write 1
+// to clear. Returns false on PGERR/WRPRTERR.
+static bool flash_op_done(void)
+{
+    while (FLASH->SR & FLASH_SR_BSY)
+        ;
+    uint32_t sr = FLASH->SR;
+    FLASH->SR = FLASH_SR_PGERR | FLASH_SR_WRPRTERR | FLASH_SR_EOP;
+    return (sr & (FLASH_SR_PGERR | FLASH_SR_WRPRTERR)) == 0;
+}
+#endif
 
 flash_state_t flash_state()
 {
@@ -163,20 +184,48 @@ static void flash_erase_sector(uint32_t sector)
         return;
     flash_state_set(FlashErase);
     flash.sector[sector].erased = true;
+#ifdef STM32F072xx
+    // page erase: PER + page address in AR + STRT
+    uint32_t addr = (uint32_t)&__firmware_start + sector * FLASH_PAGE_SIZE;
+    FLASH->CR = FLASH_CR_PER;
+    FLASH->AR = addr;
+    FLASH->CR |= FLASH_CR_STRT;
+    bool ok = flash_op_done();
+    FLASH->CR &= ~(FLASH_CR_STRT | FLASH_CR_PER);
+    if (!ok)
+        flash_state_set(FlashEraseError);
+#else
     FLASH->CR = (sector << FLASH_CR_SNB_Pos) | FLASH_CR_SER_Msk | FLASH_CR_STRT_Msk |
         (0b10 << FLASH_CR_PSIZE_Pos) |  // Valid for 3.3V
         FLASH_CR_RDERRIE_Msk | FLASH_CR_ERRIE_Msk | FLASH_CR_EOPIE_Msk;
+#endif
 }
 
 static void flash_program(uint32_t sector, void *dst, uint32_t v)
 {
+    (void)sector;
     if (!flash_unlock())
         return;
     flash_state_set(flash_state() == FlashHeader ? FlashProgramHeader : FlashProgram);
+#ifdef STM32F072xx
+    // F0 programs 16-bit half-words; any other width faults.
+    volatile uint16_t *d = (volatile uint16_t *)dst;
+    FLASH->CR = FLASH_CR_PG;
+    *d = (uint16_t)(v & 0xffff);
+    bool ok = flash_op_done();
+    if (ok) {
+        d[1] = (uint16_t)(v >> 16);
+        ok = flash_op_done();
+    }
+    FLASH->CR &= ~FLASH_CR_PG;
+    if (!ok)
+        flash_state_set(FlashProgramError);
+#else
     FLASH->CR = (sector << FLASH_CR_SNB_Pos) | FLASH_CR_PG_Msk |
         (0b10 << FLASH_CR_PSIZE_Pos) |  // Valid for 3.3V
         FLASH_CR_RDERRIE_Msk | FLASH_CR_ERRIE_Msk | FLASH_CR_EOPIE_Msk;
     *(volatile uint32_t *)dst = v;
+#endif
 }
 
 static void flash_uf2_read_init()
@@ -202,12 +251,14 @@ static void flash_uf2_read_init()
     flash.fw_len = fw_last + 4 - fw_start;
     flash.uf2.numBlocks += (flash.fw_len + uf2_data_size - 1) / uf2_data_size;
 
+#ifndef STM32F072xx
     firmware_header_t *fw_hdr = (firmware_header_t *)fw_start;
     if (fw_hdr->header_size <= sizeof(firmware_header_t)) {
         flash.uf2.payloadSize = fw_hdr->header_size;
         for (uint32_t i = 0; i < (fw_hdr->header_size + 3) / 4; i++)
             p[i] = fw_hdr->u32[i];
     }
+#endif
 }
 
 const void *flash_uf2_read_block(uint32_t block)
@@ -244,6 +295,19 @@ void flash_uf2_write_init()
 
     flash.fw_header = flash_erased_pattern;
     flash.abort = false;
+#ifdef STM32F072xx
+    for (uint32_t i = 0; i < FLASH_SECTOR_TOTAL; i++) {
+        flash.sector[i].erased = true;
+        const volatile uint32_t *p =
+            (const volatile uint32_t *)((uint32_t)&__firmware_start + i * FLASH_PAGE_SIZE);
+        for (uint32_t ofs = 0; ofs < FLASH_PAGE_SIZE / 4; ofs++) {
+            if (p[ofs] != flash_erased_pattern) {
+                flash.sector[i].erased = false;
+                break;
+            }
+        }
+    }
+#else
     for (uint32_t i = 0; i < FLASH_SECTOR_TOTAL; i++) {
         flash.sector[i].erased = false;
         if (flash_sectors[i].start < (uint32_t)&__firmware_start)
@@ -258,6 +322,7 @@ void flash_uf2_write_init()
             }
         }
     }
+#endif
 }
 
 static void flash_uf2_write_verify()
@@ -277,6 +342,10 @@ static void flash_uf2_write_verify()
 
 static void flash_uf2_write_next()
 {
+#ifdef STM32F072xx
+    // F0 ops complete synchronously: iterate instead of re-entering via IRQ.
+    for (;;) {
+#endif
     uint32_t uf2_ofs = 0;
     const volatile uint32_t *src = &flash.fw_header;
     uint32_t dst = (uint32_t)&__firmware_start;
@@ -297,6 +366,14 @@ static void flash_uf2_write_next()
 
     // Map dst to flash sector
     uint32_t sector = 0;
+#ifdef STM32F072xx
+    if (dst < (uint32_t)&__firmware_start ||
+        dst >= (uint32_t)&__firmware_end) {
+        flash_state_set(FlashError);
+        return;
+    }
+    sector = (dst - (uint32_t)&__firmware_start) / FLASH_PAGE_SIZE;
+#else
     for (uint32_t i = 0; i < FLASH_SECTOR_TOTAL; i++) {
         if (dst >= flash_sectors[i].start &&
             dst < flash_sectors[i].start + flash_sectors[i].size) {
@@ -304,12 +381,20 @@ static void flash_uf2_write_next()
             break;
         }
     }
+#endif
     if (!flash.sector[sector].erased) {
         // Sector need to be erased first
         flash_erase_sector(sector);
+#ifdef STM32F072xx
+        if (flash_state() == FlashEraseError)
+            return;
+        continue;
+#else
         return;
+#endif
     }
 
+#ifndef STM32F072xx
     if (!header && dst == (uint32_t)&__firmware_start) {
         // Skip the header bytes for now
         flash.fw_header = *src;
@@ -317,11 +402,20 @@ static void flash_uf2_write_next()
         flash_uf2_write_next();
         return;
     }
+#endif
 
     // Program flash
     __atomic_store_n(&flash.uf2_ofs, uf2_ofs + 4, __ATOMIC_RELAXED);
     flash_program(sector, (void *)dst, *src);
+#ifdef STM32F072xx
+    if (flash_state() >= FlashError)
+        return;
+    continue;
+#endif
 }
+#ifdef STM32F072xx
+}
+#endif
 
 bool flash_uf2_write_block(uint8_t *data)
 {
@@ -360,6 +454,12 @@ bool flash_uf2_write_block(uint8_t *data)
 
 bool flash_uf2_write_finish()
 {
+#ifdef STM32F072xx
+    // No firmware header on F0: the boot decision is a RAM magic word, so
+    // manifestation is just the DFU exit/reset handled by the state machine.
+    (void)0;
+    return true;
+#else
     // If firmware is valid, write the header bytes last
     if (flash.fw_header == flash_erased_pattern)
         return false;
@@ -367,6 +467,7 @@ bool flash_uf2_write_finish()
     flash_state_set(FlashHeader);
     flash_uf2_write_next();
     return true;
+#endif
 }
 
 void flash_uf2_write_abort()
@@ -375,6 +476,7 @@ void flash_uf2_write_abort()
     flash_state_set(FlashIdle);
 }
 
+#ifndef STM32F072xx
 void FLASH_IRQHandler()
 {
     uint32_t sr = FLASH->SR;
@@ -424,3 +526,4 @@ void FLASH_IRQHandler()
 
     PANIC("Unexpected state");
 }
+#endif

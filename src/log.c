@@ -1,4 +1,4 @@
-#include "stm32f7xx.h"
+#include "mcu.h"
 #include "macros.h"
 #include "systick.h"
 #include "log.h"

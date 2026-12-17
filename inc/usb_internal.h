@@ -66,6 +66,8 @@ typedef struct usb_t {
 extern usb_t usb_ifs[UsbNumIfs];
 
 void usb_hw_init(usb_if_t usb_if);
+void usb_hw_push_event(usb_t *usb, uint8_t ep, usb_ev_id_t ev);
+void usb_hw_dispatch(usb_if_t usb_if);
 void usb_hw_process(usb_if_t usb_if);
 void usb_hw_set_address(usb_if_t usb_if, uint16_t addr);
 

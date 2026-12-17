@@ -26,6 +26,12 @@ typedef struct PACKED {
     uint8_t iString;
 } status_t;
 
+#ifdef STM32F072xx
+// Set once a DFU download has manifested; the F072 bootloader main loop uses
+// it to reset into the new image.
+bool usb_dfu_completed = false;
+#endif
+
 static struct {
     status_t status ALIGNED(4);
     struct PACKED {
@@ -218,6 +224,9 @@ const void *usb_dfu_setup(setup_t *setup, void *data, uint32_t len)
                 usb_dfu.status.bState = UsbDfuState_dfuMANIFEST;
             } else {
                 usb_dfu.status.bState = UsbDfuState_dfuIDLE;
+#ifdef STM32F072xx
+                usb_dfu_completed = true;
+#endif
             }
             return update_status(setup);
         case REQ_CLASS_DFU_GETSTATE:

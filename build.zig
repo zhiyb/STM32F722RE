@@ -188,6 +188,47 @@ pub fn build(b: *std.Build) void {
 
     bl_usb_elf.setLinkerScript(b.path("STM32F722RE_BL_USB.ld"));
 
+    // STM32F072CB (dprobe) USB DFU bootloader
+    const target_f072 = b.resolveTargetQuery(.{
+        .cpu_arch = .thumb,
+        .cpu_model = .{ .explicit = &std.Target.arm.cpu.cortex_m0 },
+        .abi = .eabi,
+        .os_tag = .freestanding,
+    });
+
+    const bl072_elf = b.addExecutable(.{
+        .name = "bl_usb_f072",
+        .root_module = b.createModule(.{
+            .target = target_f072,
+            // size-critical: -Os keeps the bootloader inside its flash window
+            .optimize = if (optimize == .debug) .debug else .small,
+        }),
+    });
+
+    bl072_elf.root_module.addCSourceFiles(.{
+        .files = &.{
+            "src/startup_stm32f072xx.s",
+            "src/boot_f072.c",
+            "src/atomic_f072.c",
+            "src/panic.c",
+            "src/log.c",
+            "src/systick.c",
+            "src/flash.c",
+            "src/usb.c",
+            "src/usb_hw_f072.c",
+            "src/usb_ep0_setup.c",
+            "src/usb_desc.c",
+            "src/usb_dfu.c",
+        },
+        .flags = &.{
+            "-DSTM32F072xx",
+            "-DBOOTLOADER",
+            "-DBOOTLOADER_USB",
+        },
+    });
+
+    bl072_elf.setLinkerScript(b.path("STM32F072CB_BL.ld"));
+
     // Flash bootloader
     const bl_flash_elf = b.addExecutable(.{
         .name = "bl_flash",
@@ -212,7 +253,7 @@ pub fn build(b: *std.Build) void {
 
     bl_flash_elf.setLinkerScript(b.path("STM32F722RE_BL_FLASH.ld"));
 
-    inline for (.{ bl_usb_elf, bl_flash_elf, fw_elf }) |elf| {
+    inline for (.{ bl_usb_elf, bl_flash_elf, bl072_elf, fw_elf }) |elf| {
         // C include paths
         inline for (.{
             "cmsis",
@@ -257,6 +298,11 @@ pub fn build(b: *std.Build) void {
     bl_usb_h_tool.addFileArg(bl_usb_bin.getOutput());
     const bl_usb_h = bl_usb_h_tool.addOutputFileArg("bl_usb.h");
     bl_flash_elf.root_module.addIncludePath(bl_usb_h.dirname());
+
+    // Output: F072 bootloader firmware BIN file
+    const bl072_bin = bl072_elf.addObjCopy(.{ .format = .binary });
+    const bl072_bin_install = b.addInstallFile(bl072_bin.getOutput(), "bl_usb_f072.bin");
+    b.getInstallStep().dependOn(&bl072_bin_install.step);
 
     // Output: Bootloader firmware BIN file
     const bl_flash_bin = bl_flash_elf.addObjCopy(.{ .format = .binary });

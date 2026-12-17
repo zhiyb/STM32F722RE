@@ -1,8 +1,12 @@
-#include "stm32f7xx.h"
+#include "mcu.h"
 #include "systick.h"
 
 // 1000 Hz
+#ifdef STM32F072xx
+#define PERIOD  (48000000 / 1000)
+#else
 #define PERIOD  (216000000 / 8 / 1000)
+#endif
 
 static volatile uint32_t ms = 0;
 

@@ -1,4 +1,4 @@
-#include "stm32f7xx.h"
+#include "mcu.h"
 #include "semihosting.h"
 #include "macros.h"
 #include "usb.h"
