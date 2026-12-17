@@ -3,6 +3,122 @@ STM32F722RE experimentation project
 
 Zig version: 0.17.1
 
+This `dprobe_stm32` branch adds a USB DFU bootloader for the STM32F072CB
+on the dprobe board: see [STM32F072CB (dprobe) bootloader](#stm32f072cb-dprobe-bootloader).
+Everything after that section describes the original STM32F722RE images.
+
+## STM32F072CB (dprobe) bootloader
+
+A single image, `bl_usb_f072`, from `src/boot_f072.c` and the shared USB /
+DFU / UF2 code (built with `-DSTM32F072xx -DBOOTLOADER -DBOOTLOADER_USB`).
+The application it loads is the dprobe firmware (`fw/` in the dprobe
+repository).
+
+### Build and flash
+
+```
+zig build --release=small     # zig-out/bl_usb_f072.bin (~6 KB)
+```
+
+Any release mode builds the F072 image with `-Os` (it must fit in 8 KB);
+a plain `zig build` builds it unoptimized (not meant for flashing). Flash
+it over SWD to
+0x08000000, e.g.:
+
+```
+openocd -f <probe-cfg> -f target/stm32f0x.cfg -c init -c halt \
+    -c "program zig-out/bl_usb_f072.bin 0x08000000 verify" -c "reset run" -c shutdown
+```
+
+The application and its saved settings are not touched.
+
+### Memory map
+
+| Region | Address | Usage |
+| --- | --- | --- |
+| Flash 0x08000000-0x08001FFF | 8 KB | Bootloader |
+| Flash 0x08002000-0x0801F7FF | 118 KB | Application (vector table at 0x08002000) |
+| Flash 0x0801F800-0x0801FFFF | 2 KB | Application settings (header modes etc.) |
+| RAM 0x20003FF0 | 4 B | DFU request word (`__dfu_magic`); initial SP below it |
+
+Erase granularity is one 2 KB page.
+
+### Boot flow
+
+After every reset the bootloader runs first (clock: HSI48 at 48 MHz,
+trimmed from USB SOF by the CRS; no crystal) and stays in DFU mode when any
+of these holds:
+
+1. the DFU request word at 0x20003FF0 is 0x44465513: the application writes
+   it before a software reset on a DFU_DETACH from its DFU runtime
+   interface. The bootloader clears it.
+2. touch pad TP5 (PB1) is held: its TSC count, averaged over 4 samples, is
+   below that of TP4 (PB0, same TSC group). TSC and GPIOB are reset
+   afterwards.
+3. there is no valid application: the word at 0x08002000 (initial SP) must
+   point into RAM and the reset vector into the application flash.
+
+Otherwise it resets GPIOB, loads the application's SP and jumps to its
+reset vector. The Cortex-M0 has no VTOR: the application remaps its vector
+table to SRAM itself. In DFU mode LED D10 lights red and the other LEDs stay
+off.
+
+### USB in DFU mode
+
+- 0483:5750, a single DFU-mode interface (FE/01/02), control endpoint
+  only. Strings: "dprobe" / "dprobe DFU bootloader", interface "DFU".
+- DFU functional descriptor: can download, can upload, manifestation
+  tolerant, will detach; transfer size 512 bytes (one UF2 block); DFU 1.1.
+- Windows: bcdUSB 0x0210, a BOS with the Microsoft OS 2.0 platform
+  capability, and an MS OS 2.0 descriptor set (vendor request 0x41,
+  wIndex 7) with compatible ID `WINUSB` and DeviceInterfaceGUIDs
+  {de5e7bdc-7a1c-4c90-afc1-5defa44c2b71}. WinUSB binds automatically, so
+  dfu-util works without a driver install. The compatible ID has to be upper
+  case: Windows rejects a set containing "WinUSB" and fails enumeration.
+- The serial number is derived from the chip UID, but it does not match the
+  application's serial (the F722 nibble extraction, with a `_0` suffix).
+  Select a probe in DFU mode by USB path (`dfu-util -p`) or by its own
+  serial (`dfu-util -l` lists it).
+
+### Firmware update (DFU)
+
+- **DFU_DNLOAD**: 512-byte UF2 blocks, family ID 0x0483F072, flag
+  familyID-present, target inside 0x08002000-0x0801FFFF, payload at most
+  476 bytes; blocks marked NotMainFlash are skipped. Each 2 KB page is erased
+  before its first write unless already blank, then programmed in 16-bit
+  half-words and read back per block (status errVERIFY on a mismatch). There
+  is no firmware header on the F0, so nothing is held back: the application
+  boots once its vector table is valid.
+- **Manifest** (zero-length DNLOAD): about 50 ms later, once the host has
+  read the final DFU_GETSTATUS reply, the bootloader resets into the new
+  application.
+- **DFU_DETACH**, or a USB bus reset after a DFU session (`dfu-util -e`):
+  system reset into the application if it is valid. The reset drops the USB
+  pull-up, so the host sees a disconnect and enumerates the application.
+  Without a valid application the bootloader stays in DFU mode.
+- **DFU_UPLOAD**: an info block, then the application region up to the last
+  non-blank word as UF2 blocks. The region ends at 0x08020000, so the
+  settings page is included when it is in use.
+
+The dprobe firmware build writes a ready-made image, `zig-out/dprobe_fw.dfu`
+(`fw/tools/mkdfu.zig`: 256-byte payloads at 0x08002000 plus the standard DFU
+suffix). This repository's `bin_to_uf2` / `fw.dfu` outputs are for the F722
+application layout and do not work here: they start with an info block
+sized from the image's first word.
+
+```
+dfu-util -e -d 0483:f072                  # dprobe app -> DFU mode
+dfu-util -d 0483:5750 -D dprobe_fw.dfu    # download, then reset into the app
+```
+
+### Caveats
+
+- The DFU target window includes the application's settings page
+  (0x0801F800). An image longer than 118 KB would overwrite the saved
+  settings, and an upload reads them back.
+- `DBG_BKPT` and the semihosting debug output are compiled out of this
+  image (no `ENABLE_DEBUGGING`); unexpected requests are simply stalled.
+
 ## Build
 
 ```
