@@ -60,7 +60,7 @@ typedef struct {
     volatile uint32_t APB1ENR;  // 0x1C
     volatile uint32_t BDCR;     // 0x20
     volatile uint32_t CSR;      // 0x24
-    volatile uint32_t RSVD28;   // 0x28
+    volatile uint32_t AHBRSTR;  // 0x28
     volatile uint32_t CFGR2;    // 0x2C
     volatile uint32_t CFGR3;    // 0x30
     volatile uint32_t CR2;      // 0x34
@@ -78,6 +78,10 @@ typedef struct {
 #define RCC_AHBENR_IOPAEN (1u << 17)
 #define RCC_AHBENR_IOPBEN (1u << 18)
 #define RCC_AHBENR_IOPCEN (1u << 19)
+#define RCC_AHBENR_TSCEN (1u << 24)
+// AHBRSTR: same bit positions as AHBENR
+#define RCC_AHBRSTR_IOPBRST (1u << 18)
+#define RCC_AHBRSTR_TSCRST (1u << 24)
 // APB1ENR: USBEN at 23
 #define RCC_APB1ENR_USBEN (1u << 23)
 #define RCC_APB1ENR_CRSEN (1u << 27)
@@ -155,6 +159,35 @@ typedef struct {
 #define GPIOA ((GPIO_TypeDef *)0x48000000u)
 #define GPIOB ((GPIO_TypeDef *)0x48000400u)
 #define GPIOC ((GPIO_TypeDef *)0x48000800u)
+
+// ------------------------------------------------------------------ TSC
+
+typedef struct {
+    volatile uint32_t CR;      // 0x00
+    volatile uint32_t IER;     // 0x04
+    volatile uint32_t ICR;     // 0x08
+    volatile uint32_t ISR;     // 0x0C
+    volatile uint32_t IOHCR;   // 0x10
+    volatile uint32_t RSVD14;  // 0x14
+    volatile uint32_t IOASCR;  // 0x18
+    volatile uint32_t RSVD1C;  // 0x1C
+    volatile uint32_t IOSCR;   // 0x20
+    volatile uint32_t RSVD24;  // 0x24
+    volatile uint32_t IOCCR;   // 0x28
+    volatile uint32_t RSVD2C;  // 0x2C
+    volatile uint32_t IOGCSR;  // 0x30
+    volatile uint32_t IOGCR[8]; // 0x34: group x counter at [x - 1]
+} TSC_TypeDef;
+#define TSC ((TSC_TypeDef *)0x40024000u)
+
+#define TSC_CR_TSCE (1u << 0)
+#define TSC_CR_START (1u << 1)
+#define TSC_ISR_EOAF (1u << 0)
+#define TSC_ISR_MCEF (1u << 1)
+// IO bit index = (group - 1) * 4 + (io - 1)
+#define TSC_G3_IO2 (1u << 9)  // PB0 = TP4
+#define TSC_G3_IO3 (1u << 10) // PB1 = TP5
+#define TSC_G3_IO4 (1u << 11) // PB2 = sampling capacitor C3
 
 // ------------------------------------------------------------------ USB (FS device IP)
 

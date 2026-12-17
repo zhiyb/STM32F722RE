@@ -1,10 +1,10 @@
 // STM32F072CB USB DFU bootloader entry (dprobe).
 //
-// Boot decision: the application sets __dfu_magic (0x20003FF0) before a
-// software reset to request DFU mode; anything else boots the application at
-// 0x08001000 (vectors + VTOR there) when it looks valid. In DFU mode the
-// device enumerates as a control-only DFU interface and resets into the new
-// image once a download has manifested.
+// Boot decision: DFU mode when the application set __dfu_magic (0x20003FF0)
+// before a software reset, when touch pad TP5 (PB1) is held at reset, or when
+// there is no valid application; otherwise the application at 0x08002000
+// runs. In DFU mode the device enumerates as a control-only DFU interface and
+// resets into the new image once a download has manifested.
 //
 // Clocks: HSI48 @ 48 MHz (no crystal on this board), CRS auto-trim from the
 // USB SOF stream keeps it in tolerance for full-speed USB.
@@ -37,6 +37,80 @@ static void rcc_init()
     // peripheral: without its clock enable the CR write is ignored)
     RCC->APB1ENR |= RCC_APB1ENR_CRSEN;
     CRS->CR = CRS_CR_AUTOTRIMEN | CRS_CR_CEN;
+}
+
+// ---------------------------------------------------------------- TP5 touch
+//
+// The finger is already on the pad at reset, so there is no idle baseline to
+// compare against. Instead TP5 (PB1) is compared with TP4 (PB0), the other
+// channel of the same TSC group (same sampling capacitor, C3 on PB2): idle,
+// PB1/PB0 = 1.27 on both boards measured; a held finger drops PB1 to ~2000
+// (ratio ~0.3). TP5 counts as touched when its count is below TP4's, the
+// average of 4 acquisitions each. Same TSC setup as the firmware (tsc.zig).
+
+static void delay_ms(uint32_t ms)
+{
+    uint32_t t = systick_ms();
+    while (systick_ms() - t < ms)
+        ;
+}
+
+static void gpio_af3(GPIO_TypeDef *port, uint32_t pin, bool open_drain)
+{
+    port->MODER = (port->MODER & ~(3u << (2 * pin))) | (2u << (2 * pin));
+    if (open_drain)
+        port->OTYPER |= 1u << pin;
+    port->AFR[pin / 8] = (port->AFR[pin / 8] & ~(0xFu << (4 * (pin % 8)))) | (3u << (4 * (pin % 8)));
+}
+
+// One acquisition of a group 3 channel; 0 on max-count error or timeout.
+static uint32_t tsc_acquire(uint32_t chan)
+{
+    delay_ms(2); // IODEF = 0: the IOs are driven low in between (discharge)
+    TSC->IOCCR = chan;
+    TSC->ICR = TSC_ISR_EOAF | TSC_ISR_MCEF;
+    TSC->CR |= TSC_CR_START;
+    uint32_t t = systick_ms();
+    while (!(TSC->ISR & TSC_ISR_EOAF))
+        if (systick_ms() - t > 20)
+            return 0;
+    uint32_t isr = TSC->ISR;
+    TSC->ICR = TSC_ISR_EOAF | TSC_ISR_MCEF;
+    if (isr & TSC_ISR_MCEF)
+        return 0;
+    return TSC->IOGCR[2] & 0x3FFFu;
+}
+
+static bool tp5_touched(void)
+{
+    uint32_t ahbenr = RCC->AHBENR;
+    RCC->AHBENR |= RCC_AHBENR_IOPBEN | RCC_AHBENR_TSCEN;
+    // RM0091 16.3.7: sampling IO open-drain, channel IOs push-pull, all AF3
+    gpio_af3(GPIOB, 0, false);
+    gpio_af3(GPIOB, 1, false);
+    gpio_af3(GPIOB, 2, true);
+    TSC->IOHCR &= ~(TSC_G3_IO2 | TSC_G3_IO3 | TSC_G3_IO4); // no hysteresis
+    TSC->IOSCR = TSC_G3_IO4;
+    TSC->IOGCSR = 1u << 2; // group 3 only
+    // PGCLK = HCLK/8, CTPH = 4, CTPL = 2 cycles, MCV = 16383 (as tsc.zig)
+    TSC->CR = (0x3u << 28) | (0x1u << 24) | (0x3u << 12) | (0x6u << 5) | TSC_CR_TSCE;
+
+    uint32_t tp4 = 0, tp5 = 0;
+    bool ok = true;
+    for (int i = 0; i < 4 && ok; i++) {
+        uint32_t a = tsc_acquire(TSC_G3_IO2);
+        uint32_t b = tsc_acquire(TSC_G3_IO3);
+        ok = a != 0 && b != 0;
+        tp4 += a;
+        tp5 += b;
+    }
+
+    // hand TSC and GPIOB to the application in their reset state
+    RCC->AHBRSTR |= RCC_AHBRSTR_TSCRST | RCC_AHBRSTR_IOPBRST;
+    RCC->AHBRSTR &= ~(RCC_AHBRSTR_TSCRST | RCC_AHBRSTR_IOPBRST);
+    RCC->AHBENR = ahbenr;
+    // a failed measurement boots the application as usual
+    return ok && tp5 < tp4;
 }
 
 static bool app_valid(void)
@@ -80,6 +154,8 @@ void main(void)
     volatile uint32_t *magic = (volatile uint32_t *)&__dfu_magic;
     bool enter_dfu = (*magic == DFU_MAGIC);
     *magic = 0;
+    if (!enter_dfu)
+        enter_dfu = tp5_touched(); // TP5 held at reset: stay in DFU
 
     if (!enter_dfu && app_valid())
         jump_to_app();
