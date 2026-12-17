@@ -8,8 +8,9 @@
 //  - EPnR has no direction bit: RX and TX sides of one endpoint number are
 //    independent (STAT_RX/STAT_TX, DTOG, BDT ADDR_RX/ADDR_TX).
 //  - Packet memory is 16-bit wide; BDT and buffers live inside it.
-//  - EPnR writes must preserve CTR/DTOG/SETUP bits (HAL rule): toggle-only
-//    bits are written 1 to flip, CTR_x written 0 to clear else 1.
+//  - EPnR writes must preserve CTR/DTOG/STAT bits (HAL rule): toggle-only
+//    bits (DTOG, STAT) are written 1 to flip and 0 to keep, CTR_x written 0
+//    to clear else 1.
 //  - SETUP packets complete as CTR_RX with the SETUP bit; OUT data as CTR_RX
 //    without it; IN completion as CTR_TX.
 
@@ -68,16 +69,38 @@ static void ep_stat_set(uint32_t ep, int rx, int tx)
     *ep_reg(ep) = (cur & EP_STATIC_MASK) | toggles | EP_CTR_RX | EP_CTR_TX;
 }
 
+#define EP_DTOG_RX (1u << 14)
+#define EP_DTOG_TX (1u << 6)
+
+// Configure an endpoint register from any current state: type, address,
+// both data toggles to DATA0 and the wanted RX/TX status. STAT and DTOG are
+// toggle-on-write-1, so every value is written relative to the current one
+// (a plain assignment only works from an all-zero register, and repeating
+// it toggles the status back - that left EP0 DISABLED after reset).
+// CTR_RX/CTR_TX are written 0: stale completions are discarded.
+static void ep_config(uint32_t ep, uint16_t type, uint16_t rx, uint16_t tx)
+{
+    uint16_t cur = ep_read(ep);
+    uint16_t v = type | (uint16_t)ep;
+    v |= cur & (EP_DTOG_RX | EP_DTOG_TX);       // write 1 to a set toggle: -> 0
+    v |= (cur ^ (rx << 12)) & EP_STAT_RX_MASK;  // flip to the wanted status
+    v |= (cur ^ (tx << 4)) & EP_STAT_TX_MASK;
+    *ep_reg(ep) = v;
+}
+
+// Clear one CTR flag. STAT and DTOG bits are written 0 (= unchanged): writing
+// the current STAT value back would toggle it to DISABLED. The other CTR flag
+// is written 1 (= unchanged).
 static void ep_ctr_rx_clear(uint32_t ep)
 {
     uint16_t cur = ep_read(ep);
-    *ep_reg(ep) = (cur & EP_STATIC_MASK) | (cur & EP_STATM_MASK); // CTR_RX=0, CTR_TX=1
+    *ep_reg(ep) = (cur & EP_STATIC_MASK) | EP_CTR_TX; // CTR_RX=0
 }
 
 static void ep_ctr_tx_clear(uint32_t ep)
 {
     uint16_t cur = ep_read(ep);
-    *ep_reg(ep) = (cur & EP_STATIC_MASK) | (cur & EP_STATM_MASK) | EP_CTR_RX; // CTR_TX=0
+    *ep_reg(ep) = (cur & EP_STATIC_MASK) | EP_CTR_RX; // CTR_TX=0
 }
 
 static uint32_t ep_scratch_tx(uint32_t ep)
@@ -118,7 +141,10 @@ static void usb_hw_reset_f0(usb_if_t usb_if)
 {
     usb_t *usb = &usb_ifs[usb_if];
     for (uint32_t ep = 0; ep < 8; ep++) {
-        *ep_reg(ep) = ep == 0 ? (EP_TYPE_CONTROL | (ST_VALID << 12) | (ST_NAK << 4)) : 0;
+        if (ep == 0)
+            ep_config(0, EP_TYPE_CONTROL, ST_VALID, ST_NAK);
+        else
+            ep_config(ep, EP_TYPE_BULK, ST_DISABLED, ST_DISABLED);
         arm_setup[ep] = 0;
     }
     // the usb_t endpoint arrays are sized by the interface configuration
@@ -127,7 +153,6 @@ static void usb_hw_reset_f0(usb_if_t usb_if)
     for (uint32_t ep = 0; ep < UsbNumInEndpoints; ep++)
         usb->ep.in[ep].max_size = EP_MAX_PKT;
     pending_addr_valid = false;
-    *ep_reg(0) = EP_TYPE_CONTROL | (ST_VALID << 12) | (ST_NAK << 4);
     USB_DADDR = 1 << 7; // EF, address 0
 }
 

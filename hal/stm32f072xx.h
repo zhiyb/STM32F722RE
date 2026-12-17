@@ -80,6 +80,7 @@ typedef struct {
 #define RCC_AHBENR_IOPCEN (1u << 19)
 // APB1ENR: USBEN at 23
 #define RCC_APB1ENR_USBEN (1u << 23)
+#define RCC_APB1ENR_CRSEN (1u << 27)
 // CFGR3: USBSW at bit 7 (0 = HSI48 as USB clock, reset value)
 // CR2: HSI48ON at 16, HSI48RDY at 17, HSI48CAL[31:24] factory trim
 #define RCC_CR2_HSI48ON (1u << 16)

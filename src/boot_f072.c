@@ -33,7 +33,9 @@ static void rcc_init()
     RCC->CFGR = (RCC->CFGR & ~RCC_CFGR_SW_MASK) | 0x3u; // SW = HSI48
     while ((RCC->CFGR & RCC_CFGR_SWS_MASK) != RCC_CFGR_SWS_HSI48)
         ;
-    // trim HSI48 from the USB SOF stream once connected
+    // trim HSI48 from the USB SOF stream once connected (CRS is an APB1
+    // peripheral: without its clock enable the CR write is ignored)
+    RCC->APB1ENR |= RCC_APB1ENR_CRSEN;
     CRS->CR = CRS_CR_AUTOTRIMEN | CRS_CR_CEN;
 }
 
@@ -86,10 +88,21 @@ void main(void)
     usb_init(UsbIfFs);
     usb_connect(UsbIfFs, true);
 
+    bool resetting = false;
+    uint32_t reset_at = 0;
     for (;;) {
         usb_process(UsbIfFs);
-        if (usb_dfu_completed) {
-            // whole image written and manifested: run it
+        if (usb_dfu_completed && !resetting) {
+            // whole image written and manifested. The GETSTATUS reply that
+            // set the flag is only queued in packet memory: keep servicing
+            // USB briefly so the host receives it (and the status stage
+            // completes), then reset into the new image. Resetting at once
+            // made dfu-util report "unable to read DFU status after
+            // completion".
+            resetting = true;
+            reset_at = systick_ms() + 50;
+        }
+        if (resetting && (int32_t)(systick_ms() - reset_at) >= 0) {
             SCB->AIRCR = SCB_AIRCR_VECTKEY | SCB_AIRCR_SYSRESETREQ;
             while (true)
                 ;
