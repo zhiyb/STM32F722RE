@@ -75,10 +75,11 @@ off.
   {de5e7bdc-7a1c-4c90-afc1-5defa44c2b71}. WinUSB binds automatically, so
   dfu-util works without a driver install. The compatible ID has to be upper
   case: Windows rejects a set containing "WinUSB" and fails enumeration.
-- The serial number is derived from the chip UID, but it does not match the
-  application's serial (the F722 nibble extraction, with a `_0` suffix).
-  Select a probe in DFU mode by USB path (`dfu-util -p`) or by its own
-  serial (`dfu-util -l` lists it).
+- The serial number is the same as the application's: the chip UID as 24
+  lowercase hex digits (the words at 0x1FFFF7AC, 0x1FFFF7B0, 0x1FFFF7B4,
+  most significant digit first), without the F722 `_0` / `_1` suffix. With
+  several probes connected, `dfu-util -S <serial>` selects the same probe
+  before and after the detach.
 
 ### Firmware update (DFU)
 
@@ -107,8 +108,8 @@ application layout and do not work here: they start with an info block
 sized from the image's first word.
 
 ```
-dfu-util -e -d 0483:f072                  # dprobe app -> DFU mode
-dfu-util -d 0483:5750 -D dprobe_fw.dfu    # download, then reset into the app
+dfu-util -e -d 0483:f072 [-S SERIAL]                 # dprobe app -> DFU mode
+dfu-util -d 0483:5750 [-S SERIAL] -D dprobe_fw.dfu   # download, then reset into the app
 ```
 
 ### Caveats

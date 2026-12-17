@@ -183,12 +183,24 @@ static const uint8_t *desc_string(uint32_t usb_if, uint8_t *desc_buf, uint8_t in
         uint8_t str[64];
         uint8_t *pstr = &str[0];
         uint32_t *uid = (uint32_t *)UID_BASE;
+#if defined(BOOTLOADER) && defined(STM32F072xx)
+        // dprobe: the same serial as the application (fw/src/usb.zig): the
+        // three UID words, each as 8 lowercase hex digits, most significant
+        // first, no suffix (one USB instance), so a probe keeps its serial
+        // in DFU mode
+        (void)usb_if;
+        for (uint32_t i = 0; i < 96 / 4; i++) {
+            uint8_t v = (uid[i / 8] >> (28 - 4 * (i % 8))) & 0x0f;
+            *pstr++ = v >= 10 ? v - 10 + 'a' : v + '0';
+        }
+#else
         for (uint32_t i = 0; i < 96 / 4; i++) {
             uint8_t v = ((uid[i / 8] >> ((i % 8) / 2)) >> (i % 2 ? 4 : 0)) & 0x0f;
             *pstr++ = v >= 10 ? v - 10 + 'a' : v + '0';
         }
         *pstr++ = '_';
         *pstr++ = '0' + usb_if;
+#endif
         *pstr = '\0';
         desc_string_copy(desc, str, pstr - str);
         break;
