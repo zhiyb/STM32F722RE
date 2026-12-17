@@ -150,12 +150,17 @@ __attribute__((noreturn)) static void jump_to_app(void)
     __builtin_unreachable();
 }
 
-// Called by the DFU state machine (usb_dfu.c) after a manifest / detach:
-// run the freshly written application.
+// Called by the DFU state machine (usb_dfu.c) on DFU_DETACH or a USB bus
+// reset after a DFU session: run the application. Through a system reset,
+// not a direct jump: the reset drops the USB pull-up (BCDR.DPPU), so the
+// host sees a disconnect and enumerates the application. A direct jump left
+// the device connected and the host kept talking to a stale DFU device. The
+// DFU magic is already cleared, so the reset boots the application.
 void bootloader_run_fw(void)
 {
-    if (app_valid())
-        jump_to_app();
+    if (!app_valid())
+        return; // nothing to run: stay in DFU mode
+    SCB->AIRCR = SCB_AIRCR_VECTKEY | SCB_AIRCR_SYSRESETREQ;
     while (true)
         ;
 }
